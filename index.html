@@ -146,6 +146,9 @@
           <button id="favOnlyBtn" type="button" class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer">
             Favorites Only (<span id="favFilterCount">0</span>)
           </button>
+          <button id="showHiddenBtn" type="button" class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer">
+            Show Hidden (<span id="hiddenCount">0</span>)
+          </button>
           <span id="resultCount" class="text-xs text-slate-500 mr-1">0 results</span>
           <button id="cardViewBtn" type="button" class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-white cursor-pointer">Cards</button>
           <button id="tableViewBtn" type="button" class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer">Table</button>
@@ -214,12 +217,15 @@
     ];
 
     const FAV_STORAGE_KEY = 'auburn_housing_favorites_v1';
+    const HIDDEN_STORAGE_KEY = 'auburn_housing_hidden_v1';
     let allListings = [];
     let viewMode = 'cards';
     let isSampleMode = false;
     let favorites = new Set();
+    let hiddenProps = new Set();
     let sharedFavorites = null;
     let favOnly = false;
+    let showHidden = false;
 
     const els = {
       statusBanner: document.getElementById('statusBanner'),
@@ -247,6 +253,8 @@
       favCountBadge: document.getElementById('favCountBadge'),
       favFilterCount: document.getElementById('favFilterCount'),
       favOnlyBtn: document.getElementById('favOnlyBtn'),
+      showHiddenBtn: document.getElementById('showHiddenBtn'),
+      hiddenCount: document.getElementById('hiddenCount'),
       sharedFavBanner: document.getElementById('sharedFavBanner'),
       sharedFavText: document.getElementById('sharedFavText'),
       mergeSharedBtn: document.getElementById('mergeSharedBtn'),
@@ -291,6 +299,35 @@
       } catch (e) {}
     }
 
+    function loadHidden() {
+      try {
+        const raw = localStorage.getItem(HIDDEN_STORAGE_KEY);
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) hiddenProps = new Set(arr.map(x => String(x).trim().toLowerCase()));
+        }
+      } catch (e) {}
+    }
+
+    function saveHidden() {
+      try {
+        localStorage.setItem(HIDDEN_STORAGE_KEY, JSON.stringify(Array.from(hiddenProps)));
+      } catch (e) {}
+    }
+
+    function toggleHidden(key) {
+      if (!key) return;
+      if (hiddenProps.has(key)) {
+        hiddenProps.delete(key);
+        showToast('Property restored to list.');
+      } else {
+        hiddenProps.add(key);
+        showToast('Property hidden. Click "Show Hidden" to restore.');
+      }
+      saveHidden();
+      render();
+    }
+
     function parseSharedHash() {
       const hash = window.location.hash || '';
       const m = hash.match(/fav=([^&]+)/);
@@ -330,6 +367,12 @@
         els.favOnlyBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium bg-rose-600 text-white cursor-pointer';
       } else {
         els.favOnlyBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer';
+      }
+      els.hiddenCount.textContent = hiddenProps.size;
+      if (showHidden) {
+        els.showHiddenBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium bg-slate-800 text-white cursor-pointer';
+      } else {
+        els.showHiddenBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer';
       }
       if (sharedFavorites) {
         els.sharedFavBanner.classList.remove('hidden');
@@ -598,7 +641,9 @@
 
       const activeFavSet = sharedFavorites || favorites;
       const filtered = allListings.filter(row => {
-        if (favOnly && !activeFavSet.has(getPropKey(row))) return false;
+        const key = getPropKey(row);
+        if (!showHidden && hiddenProps.has(key)) return false;
+        if (favOnly && !activeFavSet.has(key)) return false;
         if (statusVal !== 'all' && (row.Status || '').toLowerCase() !== statusVal.toLowerCase()) return false;
         if (typeVal !== 'all' && inferType(row) !== typeVal) return false;
 
@@ -628,7 +673,7 @@
 
     function render() {
       updateFavUI();
-      updateKPIs(allListings);
+      updateKPIs(showHidden ? allListings : allListings.filter(r => !hiddenProps.has(getPropKey(r))));
       const items = getFilteredListings();
       els.resultCount.textContent = `${items.length} ${items.length === 1 ? 'result' : 'results'}${isSampleMode ? ' (Sample)' : ''}`;
 
@@ -660,6 +705,9 @@
                     <span class="text-xs text-slate-400">${escapeHtml(row.DateAdded || '')}</span>
                     <button type="button" data-fav-key="${escapeHtml(getPropKey(row))}" title="Toggle Favorite" class="fav-toggle-btn text-base leading-none px-1.5 py-0.5 rounded-md border ${favorites.has(getPropKey(row)) ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-slate-200 text-slate-400 hover:text-rose-500'} cursor-pointer">
                       ${favorites.has(getPropKey(row)) ? '&#9829;' : '&#9825;'}
+                    </button>
+                    <button type="button" data-hide-key="${escapeHtml(getPropKey(row))}" title="${hiddenProps.has(getPropKey(row)) ? 'Unhide Property' : 'Hide Property'}" class="hide-toggle-btn text-xs font-medium px-2 py-0.5 rounded-md border ${hiddenProps.has(getPropKey(row)) ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-200 text-slate-500 hover:bg-slate-100 hover:text-slate-700'} cursor-pointer">
+                      ${hiddenProps.has(getPropKey(row)) ? 'Unhide' : 'Hide'}
                     </button>
                   </div>
                 </div>
@@ -701,9 +749,12 @@
               <tbody class="divide-y divide-slate-100">
                 ${items.map(row => `
                   <tr class="hover:bg-slate-50">
-                    <td class="px-3 py-3">
+                    <td class="px-3 py-3 whitespace-nowrap space-x-1">
                       <button type="button" data-fav-key="${escapeHtml(getPropKey(row))}" title="Toggle Favorite" class="fav-toggle-btn text-base leading-none px-1.5 py-0.5 rounded-md border ${favorites.has(getPropKey(row)) ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-slate-200 text-slate-400 hover:text-rose-500'} cursor-pointer">
                         ${favorites.has(getPropKey(row)) ? '&#9829;' : '&#9825;'}
+                      </button>
+                      <button type="button" data-hide-key="${escapeHtml(getPropKey(row))}" title="${hiddenProps.has(getPropKey(row)) ? 'Unhide Property' : 'Hide Property'}" class="hide-toggle-btn text-xs font-medium px-1.5 py-0.5 rounded-md border ${hiddenProps.has(getPropKey(row)) ? 'border-amber-300 bg-amber-50 text-amber-800' : 'border-slate-200 text-slate-500 hover:bg-slate-100'} cursor-pointer">
+                        ${hiddenProps.has(getPropKey(row)) ? 'Unhide' : 'Hide'}
                       </button>
                     </td>
                     <td class="px-4 py-3 font-medium text-slate-900">
@@ -763,13 +814,24 @@
     });
 
     els.listingsContainer.addEventListener('click', (e) => {
-      const btn = e.target.closest('.fav-toggle-btn');
-      if (!btn) return;
-      toggleFavorite(btn.getAttribute('data-fav-key'));
+      const favBtn = e.target.closest('.fav-toggle-btn');
+      if (favBtn) {
+        toggleFavorite(favBtn.getAttribute('data-fav-key'));
+        return;
+      }
+      const hideBtn = e.target.closest('.hide-toggle-btn');
+      if (hideBtn) {
+        toggleHidden(hideBtn.getAttribute('data-hide-key'));
+      }
     });
 
     els.favOnlyBtn.addEventListener('click', () => {
       favOnly = !favOnly;
+      render();
+    });
+
+    els.showHiddenBtn.addEventListener('click', () => {
+      showHidden = !showHidden;
       render();
     });
 
@@ -813,6 +875,7 @@
 
     // Init
     loadFavorites();
+    loadHidden();
     parseSharedHash();
     fetchSheetData();
   </script>
