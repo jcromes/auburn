@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auburn Housing Search</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body { font-family: 'Inter', system-ui, -apple-system, sans-serif; }
+    .au-navy { background-color: #0C2340; }
+    .au-orange-bg { background-color: #E87722; }
+    .au-orange-text { color: #E87722; }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-900 min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="au-navy text-white shadow-md">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2.5">
+          <span class="inline-block w-3 h-3 rounded-full au-orange-bg"></span>
+          <h1 class="text-xl sm:text-2xl font-bold tracking-tight">Auburn Housing Search</h1>
+        </div>
+        <p class="text-xs sm:text-sm text-slate-300 mt-0.5">
+          Houses &amp; 2+ BD Apartments within 15 min of Auburn University Center
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="refreshBtn" type="button" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs sm:text-sm font-medium transition cursor-pointer">
+          Refresh Feed
+        </button>
+        <label class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs sm:text-sm font-medium transition cursor-pointer">
+          Import CSV
+          <input id="csvInput" type="file" accept=".csv,text/csv" class="hidden" />
+        </label>
+        <a id="sheetLink" href="https://docs.google.com/spreadsheets/d/10HeBTfX3L30YyC6TaTZXQGj0wMYNHeLfEcSxQFjyQSg/edit" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg au-orange-bg hover:opacity-90 text-white text-xs sm:text-sm font-semibold transition">
+          Open Google Sheet
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- Status Banner -->
+    <div id="statusBanner" class="hidden rounded-xl border p-4 text-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div id="statusMessage" class="space-y-1"></div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="loadSampleBtn" type="button" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition cursor-pointer">
+          Preview Sample Layout
+        </button>
+      </div>
+    </div>
+
+    <!-- KPI Cards -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Active Listings</p>
+        <p id="kpiActive" class="text-2xl font-bold text-slate-900 mt-1">0</p>
+        <p id="kpiTotalNote" class="text-xs text-slate-500 mt-0.5">0 total tracked</p>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Average Price</p>
+        <p id="kpiAvgPrice" class="text-2xl font-bold text-slate-900 mt-1">--</p>
+        <p id="kpiMedianNote" class="text-xs text-slate-500 mt-0.5">Active listings</p>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Closest Drive</p>
+        <p id="kpiClosest" class="text-2xl font-bold text-slate-900 mt-1">--</p>
+        <p class="text-xs text-slate-500 mt-0.5">To Auburn Univ. center</p>
+      </div>
+      <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+        <p class="text-xs font-medium text-slate-500 uppercase tracking-wider">Property Mix</p>
+        <p id="kpiMix" class="text-2xl font-bold text-slate-900 mt-1">0 / 0</p>
+        <p class="text-xs text-slate-500 mt-0.5">Houses / 2+ BD Apts</p>
+      </div>
+    </section>
+
+    <!-- Filters & Controls -->
+    <section class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-4">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div class="lg:col-span-2">
+          <label for="searchInput" class="block text-xs font-medium text-slate-600 mb-1">Search Address or Notes</label>
+          <input id="searchInput" type="text" placeholder="e.g. Magnolia, Donahue, 3BD, HOA..." class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-500" />
+        </div>
+        <div>
+          <label for="typeFilter" class="block text-xs font-medium text-slate-600 mb-1">Property Type</label>
+          <select id="typeFilter" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
+            <option value="all">All Types</option>
+            <option value="house">House</option>
+            <option value="apartment">Apartment / Condo (2+ BD)</option>
+          </select>
+        </div>
+        <div>
+          <label for="statusFilter" class="block text-xs font-medium text-slate-600 mb-1">Status</label>
+          <select id="statusFilter" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
+            <option value="Active">Active Only</option>
+            <option value="all">All Statuses</option>
+            <option value="Pending">Pending</option>
+          </select>
+        </div>
+        <div>
+          <label for="sortSelect" class="block text-xs font-medium text-slate-600 mb-1">Sort By</label>
+          <select id="sortSelect" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-amber-500">
+            <option value="drive-asc">Drive Time (Closest)</option>
+            <option value="price-asc">Price (Low to High)</option>
+            <option value="price-desc">Price (High to Low)</option>
+            <option value="date-desc">Date Added (Newest)</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-slate-100">
+        <div class="flex flex-wrap items-center gap-4">
+          <div class="flex items-center gap-2">
+            <label for="maxDriveInput" class="text-xs font-medium text-slate-600">Max Drive:</label>
+            <input id="maxDriveInput" type="range" min="1" max="15" value="15" class="w-28 accent-amber-600" />
+            <span id="maxDriveVal" class="text-xs font-semibold text-slate-800 w-12">15 min</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <label for="maxPriceInput" class="text-xs font-medium text-slate-600">Max Price ($):</label>
+            <input id="maxPriceInput" type="number" placeholder="No max" step="10000" min="0" class="w-28 rounded-lg border border-slate-300 px-2.5 py-1 text-xs focus:outline-none focus:ring-2 focus:ring-amber-500" />
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <span id="resultCount" class="text-xs text-slate-500 mr-2">0 results</span>
+          <button id="cardViewBtn" type="button" class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-white cursor-pointer">Cards</button>
+          <button id="tableViewBtn" type="button" class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer">Table</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Listings Container -->
+    <section id="listingsContainer"></section>
+
+  </main>
+
+  <footer class="border-t border-slate-200 bg-white py-4 mt-8">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+      <span>Auburn Housing Search • Feed synced from Google Sheets</span>
+      <span id="lastUpdatedText">Waiting for feed...</span>
+    </div>
+  </footer>
+
+  <script>
+    const SHEET_ID = '10HeBTfX3L30YyC6TaTZXQGj0wMYNHeLfEcSxQFjyQSg';
+    const GVIZ_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=Listings`;
+    const CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=0`;
+
+    const SAMPLE_DATA = [
+      {
+        Address: '1063 Stonegate Dr Apt B',
+        City: 'Auburn',
+        County: 'Lee',
+        Price: '$244,900',
+        Acres: '0.00',
+        PricePerAcre: '$0',
+        WaterFeature: 'Community Pool',
+        ElectricOnSite: 'Yes',
+        BarnOrStructure: 'Apartment/Condo - 2BD/2BA, 1,400 sqft',
+        DriveMinutes: '8',
+        DriveMiles: '3.1',
+        Status: 'Active',
+        DateAdded: '2026-12-16',
+        ListingURL: 'https://www.zillow.com/homedetails/1063-Stonegate-Dr-APT-B-Auburn-AL-36832/444127518_zpid/',
+        MapsURL: 'https://www.google.com/maps/dir/Auburn+University,+AL/1063+Stonegate+Dr,+Auburn,+AL+36832',
+        Notes: 'Sample preview record • 2BD/2BA condo near campus.',
+        MyNotes: ''
+      },
+      {
+        Address: '552 Harper Ave Apt 10',
+        City: 'Auburn',
+        County: 'Lee',
+        Price: '$350,000',
+        Acres: '0.00',
+        PricePerAcre: '$0',
+        WaterFeature: 'N/A',
+        ElectricOnSite: 'Yes',
+        BarnOrStructure: 'Apartment/Condo - 3BD/3BA, 1,317 sqft',
+        DriveMinutes: '4',
+        DriveMiles: '1.2',
+        Status: 'Active',
+        DateAdded: '2026-12-16',
+        ListingURL: 'https://www.realtor.com/realestateandhomes-detail/552-Harper-Ave_Auburn_AL_36830_M70653-82870',
+        MapsURL: 'https://www.google.com/maps/dir/Auburn+University,+AL/552+Harper+Ave,+Auburn,+AL+36830',
+        Notes: 'Sample preview record • In-unit laundry, walking/biking distance.',
+        MyNotes: ''
+      }
+    ];
+
+    let allListings = [];
+    let viewMode = 'cards';
+    let isSampleMode = false;
+
+    const els = {
+      statusBanner: document.getElementById('statusBanner'),
+      statusMessage: document.getElementById('statusMessage'),
+      loadSampleBtn: document.getElementById('loadSampleBtn'),
+      refreshBtn: document.getElementById('refreshBtn'),
+      csvInput: document.getElementById('csvInput'),
+      kpiActive: document.getElementById('kpiActive'),
+      kpiTotalNote: document.getElementById('kpiTotalNote'),
+      kpiAvgPrice: document.getElementById('kpiAvgPrice'),
+      kpiClosest: document.getElementById('kpiClosest'),
+      kpiMix: document.getElementById('kpiMix'),
+      searchInput: document.getElementById('searchInput'),
+      typeFilter: document.getElementById('typeFilter'),
+      statusFilter: document.getElementById('statusFilter'),
+      sortSelect: document.getElementById('sortSelect'),
+      maxDriveInput: document.getElementById('maxDriveInput'),
+      maxDriveVal: document.getElementById('maxDriveVal'),
+      maxPriceInput: document.getElementById('maxPriceInput'),
+      resultCount: document.getElementById('resultCount'),
+      cardViewBtn: document.getElementById('cardViewBtn'),
+      tableViewBtn: document.getElementById('tableViewBtn'),
+      listingsContainer: document.getElementById('listingsContainer'),
+      lastUpdatedText: document.getElementById('lastUpdatedText')
+    };
+
+    function parsePrice(val) {
+      if (!val) return 0;
+      const num = Number(String(val).replace(/[^0-9.]/g, ''));
+      return Number.isFinite(num) ? num : 0;
+    }
+
+    function parseNum(val) {
+      if (val === null || val === undefined || val === '') return Infinity;
+      const num = Number(String(val).replace(/[^0-9.]/g, ''));
+      return Number.isFinite(num) ? num : Infinity;
+    }
+
+    function formatCurrency(num) {
+      if (!num || !Number.isFinite(num)) return '--';
+      return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(num);
+    }
+
+    function resolveListingLink(row) {
+      let raw = String(row.ListingURL || '').trim();
+      if (raw && !/^https?:\/\//i.test(raw)) {
+        raw = 'https://' + raw;
+      }
+      const isGeneric = !raw ||
+        /^https?:\/\/[^\/]+\/?$/i.test(raw) ||
+        /\/realestateandhomes-search\//i.test(raw) ||
+        /\/for_sale\//i.test(raw) ||
+        /\/auburn-al\/(condos|homes|apartments)\/?$/i.test(raw) ||
+        /\/homes-for-sale\/?$/i.test(raw);
+      if (!isGeneric) {
+        return { url: raw, label: 'View Listing', isFallback: false };
+      }
+      const q = [row.Address, row.City || 'Auburn', 'AL'].filter(Boolean).join(', ');
+      return {
+        url: `https://www.google.com/search?q=${encodeURIComponent(q + ' listing')}`,
+        label: 'Find Property',
+        isFallback: true
+      };
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function inferType(row) {
+      const text = `${row.BarnOrStructure || ''} ${row.Notes || ''} ${row.Address || ''}`.toLowerCase();
+      if (text.includes('house') || text.includes('single family') || text.includes('single-family') || text.includes('detached')) {
+        return 'house';
+      }
+      if (text.includes('apt') || text.includes('apartment') || text.includes('condo') || text.includes('townhome') || text.includes('unit')) {
+        return 'apartment';
+      }
+      return 'other';
+    }
+
+    function showBanner(type, html, showSampleButton = false) {
+      els.statusBanner.classList.remove('hidden', 'bg-amber-50', 'border-amber-200', 'text-amber-900', 'bg-blue-50', 'border-blue-200', 'text-blue-900', 'bg-rose-50', 'border-rose-200', 'text-rose-900');
+      if (type === 'warn') {
+        els.statusBanner.classList.add('bg-amber-50', 'border-amber-200', 'text-amber-900');
+      } else if (type === 'error') {
+        els.statusBanner.classList.add('bg-rose-50', 'border-rose-200', 'text-rose-900');
+      } else {
+        els.statusBanner.classList.add('bg-blue-50', 'border-blue-200', 'text-blue-900');
+      }
+      els.statusMessage.innerHTML = html;
+      els.loadSampleBtn.classList.toggle('hidden', !showSampleButton);
+    }
+
+    function hideBanner() {
+      els.statusBanner.classList.add('hidden');
+    }
+
+    function parseCSV(text) {
+      const rows = [];
+      let cur = '';
+      let inQuotes = false;
+      let row = [];
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const next = text[i + 1];
+        if (ch === '"') {
+          if (inQuotes && next === '"') {
+            cur += '"';
+            i++;
+          } else {
+            inQuotes = !inQuotes;
+          }
+        } else if (ch === ',' && !inQuotes) {
+          row.push(cur.trim());
+          cur = '';
+        } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+          if (ch === '\r' && next === '\n') i++;
+          row.push(cur.trim());
+          if (row.some(c => c !== '')) rows.push(row);
+          row = [];
+          cur = '';
+        } else {
+          cur += ch;
+        }
+      }
+      if (cur.length > 0 || row.length > 0) {
+        row.push(cur.trim());
+        if (row.some(c => c !== '')) rows.push(row);
+      }
+      if (rows.length < 1) return [];
+      const headers = rows[0];
+      return rows.slice(1).map(r => {
+        const obj = {};
+        headers.forEach((h, idx) => {
+          obj[h] = r[idx] || '';
+        });
+        return obj;
+      }).filter(r => r.Address);
+    }
+
+    function parseGviz(rawText) {
+      const match = rawText.match(/google\.visualization\.Query\.setResponse\(([\s\S]*)\);?\s*$/);
+      if (!match) throw new Error('Invalid GViz response');
+      const json = JSON.parse(match[1]);
+      if (json.status === 'error') throw new Error(json.errors?.[0]?.message || 'Sheet error');
+      const cols = (json.table.cols || []).map(c => c.label || c.id || '');
+      const rows = (json.table.rows || []).map(r => {
+        const obj = {};
+        cols.forEach((col, i) => {
+          const cell = r.c?.[i];
+          obj[col] = cell ? (cell.f ?? cell.v ?? '') : '';
+        });
+        return obj;
+      }).filter(r => r.Address && r.Address !== 'Address');
+      return rows;
+    }
+
+    async function fetchSheetData() {
+      isSampleMode = false;
+      els.lastUpdatedText.textContent = 'Syncing with Google Sheet...';
+      try {
+        const res = await fetch(GVIZ_URL);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const text = await res.text();
+        allListings = parseGviz(text);
+        els.lastUpdatedText.textContent = `Last synced: ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+        if (allListings.length === 0) {
+          showBanner('info', '<strong>Sheet connected!</strong> No listings have been added yet—your daily 8:00 AM search will populate this feed automatically.', true);
+        } else {
+          hideBanner();
+        }
+        render();
+        return;
+      } catch (err) {
+        // Fallback to CSV export
+        try {
+          const csvRes = await fetch(CSV_URL);
+          if (!csvRes.ok) throw new Error(`HTTP ${csvRes.status}`);
+          const csvText = await csvRes.text();
+          if (csvText.trim().startsWith('<!DOCTYPE') || csvText.trim().startsWith('<html')) {
+            throw new Error('Sheet is not publicly shared yet');
+          }
+          allListings = parseCSV(csvText);
+          els.lastUpdatedText.textContent = `Last synced: ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+          if (allListings.length === 0) {
+            showBanner('info', '<strong>Sheet connected!</strong> No listings have been added yet—your daily 8:00 AM search will populate this feed automatically.', true);
+          } else {
+            hideBanner();
+          }
+          render();
+        } catch (csvErr) {
+          allListings = [];
+          els.lastUpdatedText.textContent = 'Waiting for public sheet access';
+          showBanner('warn', '<strong>Unable to read Google Sheet directly.</strong> Make sure <em>Auburn Housing Search Listings</em> is shared as <strong>"Anyone with the link can view"</strong> (or use <strong>Import CSV</strong> above).', true);
+          render();
+        }
+      }
+    }
+
+    function updateKPIs(listings) {
+      const active = listings.filter(r => (r.Status || '').toLowerCase() === 'active');
+      els.kpiActive.textContent = active.length;
+      els.kpiTotalNote.textContent = `${listings.length} total tracked`;
+
+      const prices = active.map(r => parsePrice(r.Price)).filter(p => p > 0);
+      const avg = prices.length ? prices.reduce((a, b) => a + b, 0) / prices.length : 0;
+      els.kpiAvgPrice.textContent = formatCurrency(avg);
+
+      const drives = active.map(r => parseNum(r.DriveMinutes)).filter(d => Number.isFinite(d));
+      els.kpiClosest.textContent = drives.length ? `${Math.min(...drives)} min` : '--';
+
+      const houses = active.filter(r => inferType(r) === 'house').length;
+      const apts = active.filter(r => inferType(r) === 'apartment').length;
+      els.kpiMix.textContent = `${houses} / ${apts}`;
+    }
+
+    function getFilteredListings() {
+      const q = els.searchInput.value.trim().toLowerCase();
+      const typeVal = els.typeFilter.value;
+      const statusVal = els.statusFilter.value;
+      const maxDrive = Number(els.maxDriveInput.value);
+      const maxPrice = els.maxPriceInput.value ? Number(els.maxPriceInput.value) : Infinity;
+      const sortBy = els.sortSelect.value;
+
+      const filtered = allListings.filter(row => {
+        if (statusVal !== 'all' && (row.Status || '').toLowerCase() !== statusVal.toLowerCase()) return false;
+        if (typeVal !== 'all' && inferType(row) !== typeVal) return false;
+
+        const drive = parseNum(row.DriveMinutes);
+        if (Number.isFinite(drive) && drive > maxDrive) return false;
+
+        const price = parsePrice(row.Price);
+        if (price > 0 && price > maxPrice) return false;
+
+        if (q) {
+          const hay = `${row.Address} ${row.City} ${row.County} ${row.BarnOrStructure} ${row.Notes} ${row.MyNotes}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      filtered.sort((a, b) => {
+        if (sortBy === 'drive-asc') return parseNum(a.DriveMinutes) - parseNum(b.DriveMinutes);
+        if (sortBy === 'price-asc') return parsePrice(a.Price) - parsePrice(b.Price);
+        if (sortBy === 'price-desc') return parsePrice(b.Price) - parsePrice(a.Price);
+        if (sortBy === 'date-desc') return String(b.DateAdded || '').localeCompare(String(a.DateAdded || ''));
+        return 0;
+      });
+
+      return filtered;
+    }
+
+    function render() {
+      updateKPIs(allListings);
+      const items = getFilteredListings();
+      els.resultCount.textContent = `${items.length} ${items.length === 1 ? 'result' : 'results'}${isSampleMode ? ' (Sample)' : ''}`;
+
+      if (items.length === 0) {
+        els.listingsContainer.innerHTML = `
+          <div class="bg-white rounded-xl border border-slate-200 p-10 text-center text-slate-500">
+            <p class="text-base font-medium text-slate-700">No matching listings to display</p>
+            <p class="text-xs mt-1">Adjust your filters or wait for the next daily 8:00 AM update.</p>
+          </div>`;
+        return;
+      }
+
+      if (viewMode === 'cards') {
+        els.listingsContainer.innerHTML = `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">${items.map(row => {
+          const status = row.Status || 'Active';
+          const badgeClass = status.toLowerCase() === 'active'
+            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+            : 'bg-amber-50 text-amber-700 border-amber-200';
+          const driveStr = row.DriveMinutes ? `${escapeHtml(row.DriveMinutes)} min` : '--';
+          const milesStr = row.DriveMiles ? ` (${escapeHtml(row.DriveMiles)} mi)` : '';
+          return `
+            <article class="bg-white rounded-xl border border-slate-200 p-5 shadow-sm flex flex-col justify-between gap-4 hover:border-slate-300 transition">
+              <div class="space-y-2.5">
+                <div class="flex items-start justify-between gap-2">
+                  <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${badgeClass}">
+                    ${escapeHtml(status)}
+                  </span>
+                  <span class="text-xs text-slate-400">${escapeHtml(row.DateAdded || '')}</span>
+                </div>
+                <div>
+                  <h2 class="text-base font-semibold text-slate-900 leading-snug">${escapeHtml(row.Address)}</h2>
+                  <p class="text-xs text-slate-500">${escapeHtml(row.City || 'Auburn')}, ${escapeHtml(row.County || 'Lee')} County</p>
+                </div>
+                <div class="flex items-baseline justify-between pt-1">
+                  <span class="text-xl font-bold text-slate-900">${escapeHtml(row.Price || '--')}</span>
+                  <span class="text-xs font-medium text-amber-700 bg-amber-50 px-2 py-0.5 rounded-md">${driveStr}${milesStr}</span>
+                </div>
+                <p class="text-xs font-medium text-slate-700 bg-slate-50 rounded-lg px-2.5 py-1.5 border border-slate-100">
+                  ${escapeHtml(row.BarnOrStructure || 'Details pending')}
+                </p>
+                ${row.Notes ? `<p class="text-xs text-slate-600 leading-relaxed">${escapeHtml(row.Notes)}</p>` : ''}
+                ${row.MyNotes ? `<p class="text-xs text-indigo-700 bg-indigo-50 rounded-md px-2.5 py-1.5"><strong>My Notes:</strong> ${escapeHtml(row.MyNotes)}</p>` : ''}
+              </div>
+              <div class="flex items-center gap-2 pt-3 border-t border-slate-100">
+                ${(() => { const lk = resolveListingLink(row); return `<a href="${escapeHtml(lk.url)}" target="_blank" rel="noopener noreferrer" class="flex-1 text-center px-3 py-1.5 rounded-lg ${lk.isFallback ? 'bg-slate-700' : 'au-navy'} text-white text-xs font-medium hover:opacity-90 transition">${lk.label}</a>`; })()}
+                ${row.MapsURL ? `<a href="${escapeHtml(row.MapsURL)}" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg border border-slate-300 text-slate-700 text-xs font-medium hover:bg-slate-50 transition">Directions</a>` : ''}
+              </div>
+            </article>`;
+        }).join('')}</div>`;
+      } else {
+        els.listingsContainer.innerHTML = `
+          <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-x-auto">
+            <table class="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
+              <thead class="bg-slate-50 text-slate-600 text-left">
+                <tr>
+                  <th class="px-4 py-3 font-semibold">Address</th>
+                  <th class="px-4 py-3 font-semibold">Price</th>
+                  <th class="px-4 py-3 font-semibold">Type &amp; Specs</th>
+                  <th class="px-4 py-3 font-semibold">Drive</th>
+                  <th class="px-4 py-3 font-semibold">Status</th>
+                  <th class="px-4 py-3 font-semibold">Links</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-100">
+                ${items.map(row => `
+                  <tr class="hover:bg-slate-50">
+                    <td class="px-4 py-3 font-medium text-slate-900">
+                      ${escapeHtml(row.Address)}
+                      <div class="text-xs text-slate-500 font-normal">${escapeHtml(row.Notes || '')}</div>
+                    </td>
+                    <td class="px-4 py-3 font-semibold text-slate-900 whitespace-nowrap">${escapeHtml(row.Price || '--')}</td>
+                    <td class="px-4 py-3 text-slate-700">${escapeHtml(row.BarnOrStructure || '--')}</td>
+                    <td class="px-4 py-3 text-slate-700 whitespace-nowrap">${escapeHtml(row.DriveMinutes || '--')} min</td>
+                    <td class="px-4 py-3 whitespace-nowrap">${escapeHtml(row.Status || 'Active')}</td>
+                    <td class="px-4 py-3 whitespace-nowrap space-x-2">
+                      ${(() => { const lk = resolveListingLink(row); return `<a href="${escapeHtml(lk.url)}" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:underline font-medium">${lk.label}</a>`; })()}
+                      ${row.MapsURL ? `<a href="${escapeHtml(row.MapsURL)}" target="_blank" rel="noopener noreferrer" class="text-slate-600 hover:underline">Map</a>` : ''}
+                    </td>
+                  </tr>`).join('')}
+              </tbody>
+            </table>
+          </div>`;
+      }
+    }
+
+    // Event Listeners
+    els.refreshBtn.addEventListener('click', fetchSheetData);
+
+    els.loadSampleBtn.addEventListener('click', () => {
+      isSampleMode = true;
+      allListings = SAMPLE_DATA;
+      showBanner('info', '<strong>Sample Preview Active.</strong> Showing sample Auburn listings—click <strong>Refresh Feed</strong> anytime to load live Google Sheet data.', false);
+      render();
+    });
+
+    els.csvInput.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        isSampleMode = false;
+        allListings = parseCSV(ev.target.result || '');
+        hideBanner();
+        els.lastUpdatedText.textContent = `Loaded from ${file.name}`;
+        render();
+      };
+      reader.readAsText(file);
+    });
+
+    ['input', 'change'].forEach(evt => {
+      els.searchInput.addEventListener(evt, render);
+      els.typeFilter.addEventListener(evt, render);
+      els.statusFilter.addEventListener(evt, render);
+      els.sortSelect.addEventListener(evt, render);
+      els.maxPriceInput.addEventListener(evt, render);
+    });
+
+    els.maxDriveInput.addEventListener('input', () => {
+      els.maxDriveVal.textContent = `${els.maxDriveInput.value} min`;
+      render();
+    });
+
+    els.cardViewBtn.addEventListener('click', () => {
+      viewMode = 'cards';
+      els.cardViewBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-white cursor-pointer';
+      els.tableViewBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer';
+      render();
+    });
+
+    els.tableViewBtn.addEventListener('click', () => {
+      viewMode = 'table';
+      els.tableViewBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-white cursor-pointer';
+      els.cardViewBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer';
+      render();
+    });
+
+    // Init
+    fetchSheetData();
+  </script>
+</body>
+</html>
