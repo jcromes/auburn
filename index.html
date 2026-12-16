@@ -30,13 +30,12 @@
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        <button id="shareFavBtn" type="button" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs sm:text-sm font-medium transition cursor-pointer">
+          Share Favorites (<span id="favCountBadge">0</span>)
+        </button>
         <button id="refreshBtn" type="button" class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs sm:text-sm font-medium transition cursor-pointer">
           Refresh Feed
         </button>
-        <label class="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-xs sm:text-sm font-medium transition cursor-pointer">
-          Import CSV
-          <input id="csvInput" type="file" accept=".csv,text/csv" class="hidden" />
-        </label>
         <a id="sheetLink" href="https://docs.google.com/spreadsheets/d/10HeBTfX3L30YyC6TaTZXQGj0wMYNHeLfEcSxQFjyQSg/edit" target="_blank" rel="noopener noreferrer" class="px-3 py-1.5 rounded-lg au-orange-bg hover:opacity-90 text-white text-xs sm:text-sm font-semibold transition">
           Open Google Sheet
         </a>
@@ -45,6 +44,22 @@
   </header>
 
   <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- Toast Notification -->
+    <div id="toastMsg" class="hidden fixed bottom-5 right-5 z-50 bg-slate-900 text-white text-xs sm:text-sm font-medium px-4 py-2.5 rounded-xl shadow-lg"></div>
+
+    <!-- Shared Favorites Banner -->
+    <div id="sharedFavBanner" class="hidden rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-900 p-4 text-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div id="sharedFavText"></div>
+      <div class="flex items-center gap-2 shrink-0">
+        <button id="mergeSharedBtn" type="button" class="px-3 py-1.5 rounded-lg bg-indigo-700 text-white text-xs font-medium hover:bg-indigo-800 transition cursor-pointer">
+          Merge into My Favorites
+        </button>
+        <button id="clearSharedBtn" type="button" class="px-3 py-1.5 rounded-lg border border-indigo-300 bg-white text-indigo-800 text-xs font-medium hover:bg-indigo-100 transition cursor-pointer">
+          Exit Shared View
+        </button>
+      </div>
+    </div>
 
     <!-- Status Banner -->
     <div id="statusBanner" class="hidden rounded-xl border p-4 text-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -127,8 +142,11 @@
           </div>
         </div>
 
-        <div class="flex items-center gap-2">
-          <span id="resultCount" class="text-xs text-slate-500 mr-2">0 results</span>
+        <div class="flex flex-wrap items-center gap-2">
+          <button id="favOnlyBtn" type="button" class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer">
+            Favorites Only (<span id="favFilterCount">0</span>)
+          </button>
+          <span id="resultCount" class="text-xs text-slate-500 mr-1">0 results</span>
           <button id="cardViewBtn" type="button" class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-900 text-white cursor-pointer">Cards</button>
           <button id="tableViewBtn" type="button" class="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer">Table</button>
         </div>
@@ -149,6 +167,7 @@
 
   <script>
     const SHEET_ID = '10HeBTfX3L30YyC6TaTZXQGj0wMYNHeLfEcSxQFjyQSg';
+    const PUB_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS2clM4HKXF6tw7FaHOHwktqIg8rH6PaGF3H7f__ghQ6DgndK0nniKsTv3fSBv2_Yxr0GC1Z5zDaWWx/pub?gid=0&single=true&output=csv';
     const GVIZ_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=Listings`;
     const CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=0`;
 
@@ -193,16 +212,19 @@
       }
     ];
 
+    const FAV_STORAGE_KEY = 'auburn_housing_favorites_v1';
     let allListings = [];
     let viewMode = 'cards';
     let isSampleMode = false;
+    let favorites = new Set();
+    let sharedFavorites = null;
+    let favOnly = false;
 
     const els = {
       statusBanner: document.getElementById('statusBanner'),
       statusMessage: document.getElementById('statusMessage'),
       loadSampleBtn: document.getElementById('loadSampleBtn'),
       refreshBtn: document.getElementById('refreshBtn'),
-      csvInput: document.getElementById('csvInput'),
       kpiActive: document.getElementById('kpiActive'),
       kpiTotalNote: document.getElementById('kpiTotalNote'),
       kpiAvgPrice: document.getElementById('kpiAvgPrice'),
@@ -219,7 +241,16 @@
       cardViewBtn: document.getElementById('cardViewBtn'),
       tableViewBtn: document.getElementById('tableViewBtn'),
       listingsContainer: document.getElementById('listingsContainer'),
-      lastUpdatedText: document.getElementById('lastUpdatedText')
+      lastUpdatedText: document.getElementById('lastUpdatedText'),
+      shareFavBtn: document.getElementById('shareFavBtn'),
+      favCountBadge: document.getElementById('favCountBadge'),
+      favFilterCount: document.getElementById('favFilterCount'),
+      favOnlyBtn: document.getElementById('favOnlyBtn'),
+      sharedFavBanner: document.getElementById('sharedFavBanner'),
+      sharedFavText: document.getElementById('sharedFavText'),
+      mergeSharedBtn: document.getElementById('mergeSharedBtn'),
+      clearSharedBtn: document.getElementById('clearSharedBtn'),
+      toastMsg: document.getElementById('toastMsg')
     };
 
     function parsePrice(val) {
@@ -237,6 +268,74 @@
     function formatCurrency(num) {
       if (!num || !Number.isFinite(num)) return '--';
       return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(num);
+    }
+
+    function getPropKey(row) {
+      return String(row.Address || '').trim().toLowerCase();
+    }
+
+    function loadFavorites() {
+      try {
+        const raw = localStorage.getItem(FAV_STORAGE_KEY);
+        if (raw) {
+          const arr = JSON.parse(raw);
+          if (Array.isArray(arr)) favorites = new Set(arr.map(x => String(x).trim().toLowerCase()));
+        }
+      } catch (e) {}
+    }
+
+    function saveFavorites() {
+      try {
+        localStorage.setItem(FAV_STORAGE_KEY, JSON.stringify(Array.from(favorites)));
+      } catch (e) {}
+    }
+
+    function parseSharedHash() {
+      const hash = window.location.hash || '';
+      const m = hash.match(/fav=([^&]+)/);
+      if (!m) {
+        sharedFavorites = null;
+        return;
+      }
+      const keys = decodeURIComponent(m[1]).split(',').map(k => k.trim().toLowerCase()).filter(Boolean);
+      sharedFavorites = keys.length ? new Set(keys) : null;
+      if (sharedFavorites) favOnly = true;
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      els.toastMsg.textContent = msg;
+      els.toastMsg.classList.remove('hidden');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => els.toastMsg.classList.add('hidden'), 3000);
+    }
+
+    function toggleFavorite(key) {
+      if (!key) return;
+      if (favorites.has(key)) {
+        favorites.delete(key);
+      } else {
+        favorites.add(key);
+      }
+      saveFavorites();
+      render();
+    }
+
+    function updateFavUI() {
+      const activeSet = sharedFavorites || favorites;
+      els.favCountBadge.textContent = favorites.size;
+      els.favFilterCount.textContent = activeSet.size;
+      if (favOnly) {
+        els.favOnlyBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium bg-rose-600 text-white cursor-pointer';
+      } else {
+        els.favOnlyBtn.className = 'px-2.5 py-1 rounded-md text-xs font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 cursor-pointer';
+      }
+      if (sharedFavorites) {
+        els.sharedFavBanner.classList.remove('hidden');
+        els.sharedFavText.innerHTML = `<strong>Viewing Shared Favorites</strong> (${sharedFavorites.size} ${sharedFavorites.size === 1 ? 'property' : 'properties'} from link).`;
+      } else {
+        els.sharedFavBanner.classList.add('hidden');
+      }
     }
 
     function resolveListingLink(row) {
@@ -361,41 +460,60 @@
     async function fetchSheetData() {
       isSampleMode = false;
       els.lastUpdatedText.textContent = 'Syncing with Google Sheet...';
+      // 1. Try hardcoded Published-to-Web CSV URL first
       try {
-        const res = await fetch(GVIZ_URL);
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const text = await res.text();
-        allListings = parseGviz(text);
+        const pubRes = await fetch(PUB_CSV_URL);
+        if (!pubRes.ok) throw new Error(`HTTP ${pubRes.status}`);
+        const pubText = await pubRes.text();
+        if (pubText.trim().startsWith('<!DOCTYPE') || pubText.trim().startsWith('<html')) {
+          throw new Error('Unexpected HTML response');
+        }
+        allListings = parseCSV(pubText);
         els.lastUpdatedText.textContent = `Last synced: ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
         if (allListings.length === 0) {
-          showBanner('info', '<strong>Sheet connected!</strong> No listings have been added yet—your daily 8:00 AM search will populate this feed automatically.', true);
+          showBanner('info', '<strong>Feed connected!</strong> No listings have been added yet—your daily 8:00 AM search will populate this feed automatically.', true);
         } else {
           hideBanner();
         }
         render();
         return;
-      } catch (err) {
-        // Fallback to CSV export
+      } catch (pubErr) {
+        // 2. Fallback to GViz / CSV export
         try {
-          const csvRes = await fetch(CSV_URL);
-          if (!csvRes.ok) throw new Error(`HTTP ${csvRes.status}`);
-          const csvText = await csvRes.text();
-          if (csvText.trim().startsWith('<!DOCTYPE') || csvText.trim().startsWith('<html')) {
-            throw new Error('Sheet is not publicly shared yet');
-          }
-          allListings = parseCSV(csvText);
+          const res = await fetch(GVIZ_URL);
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const text = await res.text();
+          allListings = parseGviz(text);
           els.lastUpdatedText.textContent = `Last synced: ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
           if (allListings.length === 0) {
-            showBanner('info', '<strong>Sheet connected!</strong> No listings have been added yet—your daily 8:00 AM search will populate this feed automatically.', true);
+            showBanner('info', '<strong>Feed connected!</strong> No listings have been added yet—your daily 8:00 AM search will populate this feed automatically.', true);
           } else {
             hideBanner();
           }
           render();
-        } catch (csvErr) {
-          allListings = [];
-          els.lastUpdatedText.textContent = 'Waiting for public sheet access';
-          showBanner('warn', '<strong>Unable to read Google Sheet directly.</strong> Make sure <em>Auburn Housing Search Listings</em> is shared as <strong>"Anyone with the link can view"</strong> (or use <strong>Import CSV</strong> above).', true);
-          render();
+          return;
+        } catch (err) {
+          try {
+            const csvRes = await fetch(CSV_URL);
+            if (!csvRes.ok) throw new Error(`HTTP ${csvRes.status}`);
+            const csvText = await csvRes.text();
+            if (csvText.trim().startsWith('<!DOCTYPE') || csvText.trim().startsWith('<html')) {
+              throw new Error('Sheet is not publicly shared yet');
+            }
+            allListings = parseCSV(csvText);
+            els.lastUpdatedText.textContent = `Last synced: ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+            if (allListings.length === 0) {
+              showBanner('info', '<strong>Feed connected!</strong> No listings have been added yet—your daily 8:00 AM search will populate this feed automatically.', true);
+            } else {
+              hideBanner();
+            }
+            render();
+          } catch (csvErr) {
+            allListings = [];
+            els.lastUpdatedText.textContent = 'Unable to load sheet';
+            showBanner('warn', '<strong>Unable to read Google Sheet feed.</strong> Check that the published sheet is accessible and has listings.', true);
+            render();
+          }
         }
       }
     }
@@ -425,7 +543,9 @@
       const maxPrice = els.maxPriceInput.value ? Number(els.maxPriceInput.value) : Infinity;
       const sortBy = els.sortSelect.value;
 
+      const activeFavSet = sharedFavorites || favorites;
       const filtered = allListings.filter(row => {
+        if (favOnly && !activeFavSet.has(getPropKey(row))) return false;
         if (statusVal !== 'all' && (row.Status || '').toLowerCase() !== statusVal.toLowerCase()) return false;
         if (typeVal !== 'all' && inferType(row) !== typeVal) return false;
 
@@ -454,6 +574,7 @@
     }
 
     function render() {
+      updateFavUI();
       updateKPIs(allListings);
       const items = getFilteredListings();
       els.resultCount.textContent = `${items.length} ${items.length === 1 ? 'result' : 'results'}${isSampleMode ? ' (Sample)' : ''}`;
@@ -482,7 +603,12 @@
                   <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${badgeClass}">
                     ${escapeHtml(status)}
                   </span>
-                  <span class="text-xs text-slate-400">${escapeHtml(row.DateAdded || '')}</span>
+                  <div class="flex items-center gap-2">
+                    <span class="text-xs text-slate-400">${escapeHtml(row.DateAdded || '')}</span>
+                    <button type="button" data-fav-key="${escapeHtml(getPropKey(row))}" title="Toggle Favorite" class="fav-toggle-btn text-base leading-none px-1.5 py-0.5 rounded-md border ${favorites.has(getPropKey(row)) ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-slate-200 text-slate-400 hover:text-rose-500'} cursor-pointer">
+                      ${favorites.has(getPropKey(row)) ? '&#9829;' : '&#9825;'}
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <h2 class="text-base font-semibold text-slate-900 leading-snug">${escapeHtml(row.Address)}</h2>
@@ -510,6 +636,7 @@
             <table class="min-w-full divide-y divide-slate-200 text-xs sm:text-sm">
               <thead class="bg-slate-50 text-slate-600 text-left">
                 <tr>
+                  <th class="px-3 py-3 font-semibold w-10">Fav</th>
                   <th class="px-4 py-3 font-semibold">Address</th>
                   <th class="px-4 py-3 font-semibold">Price</th>
                   <th class="px-4 py-3 font-semibold">Type &amp; Specs</th>
@@ -521,6 +648,11 @@
               <tbody class="divide-y divide-slate-100">
                 ${items.map(row => `
                   <tr class="hover:bg-slate-50">
+                    <td class="px-3 py-3">
+                      <button type="button" data-fav-key="${escapeHtml(getPropKey(row))}" title="Toggle Favorite" class="fav-toggle-btn text-base leading-none px-1.5 py-0.5 rounded-md border ${favorites.has(getPropKey(row)) ? 'border-rose-200 bg-rose-50 text-rose-600' : 'border-slate-200 text-slate-400 hover:text-rose-500'} cursor-pointer">
+                        ${favorites.has(getPropKey(row)) ? '&#9829;' : '&#9825;'}
+                      </button>
+                    </td>
                     <td class="px-4 py-3 font-medium text-slate-900">
                       ${escapeHtml(row.Address)}
                       <div class="text-xs text-slate-500 font-normal">${escapeHtml(row.Notes || '')}</div>
@@ -550,20 +682,6 @@
       render();
     });
 
-    els.csvInput.addEventListener('change', (e) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      const reader = new FileReader();
-      reader.onload = (ev) => {
-        isSampleMode = false;
-        allListings = parseCSV(ev.target.result || '');
-        hideBanner();
-        els.lastUpdatedText.textContent = `Loaded from ${file.name}`;
-        render();
-      };
-      reader.readAsText(file);
-    });
-
     ['input', 'change'].forEach(evt => {
       els.searchInput.addEventListener(evt, render);
       els.typeFilter.addEventListener(evt, render);
@@ -591,7 +709,58 @@
       render();
     });
 
+    els.listingsContainer.addEventListener('click', (e) => {
+      const btn = e.target.closest('.fav-toggle-btn');
+      if (!btn) return;
+      toggleFavorite(btn.getAttribute('data-fav-key'));
+    });
+
+    els.favOnlyBtn.addEventListener('click', () => {
+      favOnly = !favOnly;
+      render();
+    });
+
+    els.shareFavBtn.addEventListener('click', async () => {
+      if (favorites.size === 0) {
+        showToast('Tap the heart on any property first to share favorites.');
+        return;
+      }
+      const encoded = encodeURIComponent(Array.from(favorites).join(','));
+      const url = `${window.location.origin}${window.location.pathname}#fav=${encoded}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        showToast(`Copied share link for ${favorites.size} favorite(s)!`);
+      } catch (err) {
+        const ta = document.createElement('textarea');
+        ta.value = url;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast(`Copied share link for ${favorites.size} favorite(s)!`);
+      }
+    });
+
+    els.mergeSharedBtn.addEventListener('click', () => {
+      if (!sharedFavorites) return;
+      sharedFavorites.forEach(k => favorites.add(k));
+      saveFavorites();
+      sharedFavorites = null;
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+      showToast('Merged shared favorites into your list!');
+      render();
+    });
+
+    els.clearSharedBtn.addEventListener('click', () => {
+      sharedFavorites = null;
+      favOnly = false;
+      history.replaceState(null, '', window.location.pathname + window.location.search);
+      render();
+    });
+
     // Init
+    loadFavorites();
+    parseSharedHash();
     fetchSheetData();
   </script>
 </body>
