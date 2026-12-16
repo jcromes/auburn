@@ -168,6 +168,7 @@
   <script>
     const SHEET_ID = '10HeBTfX3L30YyC6TaTZXQGj0wMYNHeLfEcSxQFjyQSg';
     const PUB_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS2clM4HKXF6tw7FaHOHwktqIg8rH6PaGF3H7f__ghQ6DgndK0nniKsTv3fSBv2_Yxr0GC1Z5zDaWWx/pub?gid=0&single=true&output=csv';
+    const PUB_CSV_ALT = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vS2clM4HKXF6tw7FaHOHwktqIg8rH6PaGF3H7f__ghQ6DgndK0nniKsTv3fSBv2_Yxr0GC1Z5zDaWWx/pub?output=csv';
     const GVIZ_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json&sheet=Listings`;
     const CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=0`;
 
@@ -457,33 +458,68 @@
       return rows;
     }
 
+    function loadGvizJsonp() {
+      return new Promise((resolve, reject) => {
+        const cbName = '__auburnGvizCb_' + Date.now();
+        const script = document.createElement('script');
+        const timer = setTimeout(() => {
+          cleanup();
+          reject(new Error('JSONP timeout'));
+        }, 8000);
+        function cleanup() {
+          clearTimeout(timer);
+          delete window[cbName];
+          if (script.parentNode) script.parentNode.removeChild(script);
+        }
+        window[cbName] = (json) => {
+          cleanup();
+          try {
+            if (!json || json.status === 'error') {
+              reject(new Error(json?.errors?.[0]?.message || 'GViz JSONP error'));
+              return;
+            }
+            const cols = (json.table.cols || []).map(c => c.label || c.id || '');
+            const rows = (json.table.rows || []).map(r => {
+              const obj = {};
+              cols.forEach((col, i) => {
+                const cell = r.c?.[i];
+                obj[col] = cell ? (cell.f ?? cell.v ?? '') : '';
+              });
+              return obj;
+            }).filter(r => r.Address && r.Address !== 'Address');
+            resolve(rows);
+          } catch (e) {
+            reject(e);
+          }
+        };
+        script.onerror = () => {
+          cleanup();
+          reject(new Error('JSONP script load failed'));
+        };
+        script.src = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json;responseHandler:${cbName}&sheet=Listings`;
+        document.head.appendChild(script);
+      });
+    }
+
+    async function tryFetchCsv(url) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const text = await res.text();
+      if (text.trim().startsWith('<!DOCTYPE') || text.trim().startsWith('<html')) {
+        throw new Error('HTML login/redirect returned instead of CSV');
+      }
+      return parseCSV(text);
+    }
+
     async function fetchSheetData() {
       isSampleMode = false;
       els.lastUpdatedText.textContent = 'Syncing with Google Sheet...';
-      // 1. Try hardcoded Published-to-Web CSV URL first
-      try {
-        const pubRes = await fetch(PUB_CSV_URL);
-        if (!pubRes.ok) throw new Error(`HTTP ${pubRes.status}`);
-        const pubText = await pubRes.text();
-        if (pubText.trim().startsWith('<!DOCTYPE') || pubText.trim().startsWith('<html')) {
-          throw new Error('Unexpected HTML response');
-        }
-        allListings = parseCSV(pubText);
-        els.lastUpdatedText.textContent = `Last synced: ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-        if (allListings.length === 0) {
-          showBanner('info', '<strong>Feed connected!</strong> No listings have been added yet—your daily 8:00 AM search will populate this feed automatically.', true);
-        } else {
-          hideBanner();
-        }
-        render();
-        return;
-      } catch (pubErr) {
-        // 2. Fallback to GViz / CSV export
+      const errors = [];
+
+      // 1. Try published CSV URLs
+      for (const url of [PUB_CSV_URL, PUB_CSV_ALT]) {
         try {
-          const res = await fetch(GVIZ_URL);
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          const text = await res.text();
-          allListings = parseGviz(text);
+          allListings = await tryFetchCsv(url);
           els.lastUpdatedText.textContent = `Last synced: ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
           if (allListings.length === 0) {
             showBanner('info', '<strong>Feed connected!</strong> No listings have been added yet—your daily 8:00 AM search will populate this feed automatically.', true);
@@ -492,30 +528,47 @@
           }
           render();
           return;
-        } catch (err) {
-          try {
-            const csvRes = await fetch(CSV_URL);
-            if (!csvRes.ok) throw new Error(`HTTP ${csvRes.status}`);
-            const csvText = await csvRes.text();
-            if (csvText.trim().startsWith('<!DOCTYPE') || csvText.trim().startsWith('<html')) {
-              throw new Error('Sheet is not publicly shared yet');
-            }
-            allListings = parseCSV(csvText);
-            els.lastUpdatedText.textContent = `Last synced: ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-            if (allListings.length === 0) {
-              showBanner('info', '<strong>Feed connected!</strong> No listings have been added yet—your daily 8:00 AM search will populate this feed automatically.', true);
-            } else {
-              hideBanner();
-            }
-            render();
-          } catch (csvErr) {
-            allListings = [];
-            els.lastUpdatedText.textContent = 'Unable to load sheet';
-            showBanner('warn', '<strong>Unable to read Google Sheet feed.</strong> Check that the published sheet is accessible and has listings.', true);
-            render();
-          }
+        } catch (e) {
+          errors.push(e.message || 'CSV fetch failed');
         }
       }
+
+      // 2. Try CORS-free JSONP GViz loader (works even on file:// if sheet is shared as Anyone with link)
+      try {
+        allListings = await loadGvizJsonp();
+        els.lastUpdatedText.textContent = `Last synced: ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+        if (allListings.length === 0) {
+          showBanner('info', '<strong>Feed connected!</strong> No listings have been added yet—your daily 8:00 AM search will populate this feed automatically.', true);
+        } else {
+          hideBanner();
+        }
+        render();
+        return;
+      } catch (e) {
+        errors.push(e.message || 'JSONP failed');
+      }
+
+      // 3. Final fallback: direct GViz / CSV export
+      try {
+        const res = await fetch(GVIZ_URL);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        allListings = parseGviz(await res.text());
+        els.lastUpdatedText.textContent = `Last synced: ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+        hideBanner();
+        render();
+        return;
+      } catch (e) {
+        errors.push(e.message || 'GViz fetch failed');
+      }
+
+      allListings = [];
+      els.lastUpdatedText.textContent = 'Unable to load sheet';
+      const isFileProto = window.location.protocol === 'file:';
+      const hint = isFileProto
+        ? 'You opened this as a local <code>file://</code> page, which blocks CSV fetches—upload it to GitHub Pages or set Google Sheet sharing to <strong>Anyone with the link can view</strong>.'
+        : 'Check that the published sheet is accessible or set Google Sheet sharing to <strong>Anyone with the link can view</strong>.';
+      showBanner('warn', `<strong>Unable to read Google Sheet feed.</strong> ${hint} <span class="text-xs opacity-75">(${escapeHtml(errors[0] || '')})</span>`, true);
+      render();
     }
 
     function updateKPIs(listings) {
